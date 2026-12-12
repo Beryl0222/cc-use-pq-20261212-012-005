@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { catalogue, exhibition, material, physical } from "./gallery.js";
+import { plan } from "../src/exhibition/playbill.js";
+import { checkReceipt, issue } from "../src/exhibition/receipts.js";
+import { packageSlate, verifySlate } from "../src/exhibition/transfer.js";
+import { sourceRanges } from "../src/intake/inspection.js";
+
+const { request, permit } = exhibition();
+const raw = material();
+const one = catalogue(raw, 1);
+const wide = catalogue(raw, 65_536);
+const planAt = (scope = one) => plan(scope.registry.view(50), request, 50);
+assert.deepEqual(planAt(), planAt(wide));
+const ready = planAt();
+assert.ok(ready.found);
+assert.equal(ready.state, "complete");
+assert.equal(ready.coverage, 6000);
+const stamp = issue(one.registry.view(50), request, 50);
+assert.ok(stamp.issued);
+assert.equal((await checkReceipt(stamp.receipt, at => wide.registry.view(at), wide.verify)).ok, true);
+const clipped = { ...raw, ENGLISH: raw.ENGLISH.subarray(0, -8) };
+const cut = catalogue(clipped, 3);
+const incomplete = planAt(cut);
+assert.ok(incomplete.found);
+assert.equal(incomplete.coverage, 3000);
+assert.equal(sourceRanges(cut.registry.view(50), "ENGLISH", 0, clipped.ENGLISH.length, 10).stats.rejected, 1);
+const revoked = { ...raw, EXTRA: physical([{ ...permit, id: "LIMIT", from: 3000, state: "closed", at: 85 }]) };
+const after = catalogue(revoked, 79);
+const revised = plan(after.registry.view(100), request, 50);
+assert.ok(revised.found);
+assert.equal(revised.coverage, 3000);
+assert.equal((await checkReceipt(stamp.receipt, at => after.registry.view(at), after.verify)).ok, true);
+const prepared = packageSlate(one.registry.view(50), 50, [request], 4096);
+const limit = prepared.total;
+assert.equal(packageSlate(one.registry.view(50), 50, [request], limit - 1).outcomes[0].delivered, false);
+assert.equal((await verifySlate(prepared, at => one.registry.view(at), one.verify)).ok, true);
+console.log(JSON.stringify({ coverage: ready.coverage, clipped: incomplete.coverage, revoked: revised.coverage,
+  originalProof: stamp.receipt.proof.length, transferred: limit }));
